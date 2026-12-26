@@ -36,9 +36,23 @@ body { background: var(--bg); color: var(--fg); font-family: var(--body); overfl
   left: max(16px, env(safe-area-inset-left, 0px));
   display: grid; gap: 2px;
 }
-.brand .eyebrow { font: 600 12px/1 var(--display); letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold); }
-.brand h1 { margin: 0; font: 700 28px/1 var(--display); letter-spacing: 0.01em; text-transform: uppercase; }
-.brand .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.brand { gap: 0; padding-left: 14px; border-left: 3px solid var(--gold); }
+.brand h1 { margin: 0; font: 700 34px/0.95 var(--display); letter-spacing: 0.02em; text-transform: uppercase; }
+.tags { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.tags li { font: 600 11px/1 var(--display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--fg);
+  padding: 5px 8px 4px; border: 1px solid rgba(214, 224, 240, 0.22); border-radius: 2px; background: rgba(6, 8, 12, 0.55); }
+.tags li:first-child { color: #0b0d12; background: var(--gold); border-color: var(--gold); }
+.brand .hint { margin: 12px 0 0; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.brand .keys { display: inline-flex; align-items: center; gap: 12px; }
+.keys .k { display: inline-flex; align-items: center; gap: 3px; }
+kbd { font: 600 10px/1 var(--body); color: var(--fg); min-width: 18px; text-align: center; padding: 3px 5px; border: 1px solid rgba(214, 224, 240, 0.22); border-bottom-width: 2px; border-radius: 3px; background: rgba(255, 255, 255, 0.04); }
+.credit { position: fixed; z-index: 2; margin: 0; right: max(16px, env(safe-area-inset-right, 0px)); top: calc(env(safe-area-inset-top, 0px) + 18px);
+  font: 500 11px/1.3 var(--body); color: var(--muted); text-align: right; max-width: 220px; }
+.credit a { color: var(--fg); text-decoration: none; border-bottom: 1px solid rgba(241, 207, 108, 0.5); }
+.credit a:hover { border-bottom-color: var(--gold); }
+.ico { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+#stopBtn .ico { width: 12px; height: 12px; }
+body.clean .credit, body.rec .credit { display: none !important; }
 
 .label { font: 600 11px/1 var(--display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
 button {
@@ -54,6 +68,7 @@ button:disabled { cursor: default; opacity: 0.4; border-style: dashed; backgroun
 
 /* dock: one pill, bottom centre */
 .dock {
+  width: max-content; max-width: calc(100vw - 16px);
   position: fixed; z-index: 3; left: 50%; transform: translateX(-50%);
   bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
   display: flex; align-items: center; gap: 4px; padding: 6px; border-radius: 999px;
@@ -147,14 +162,14 @@ body.rec .dock, body.rec .brand, body.rec .scrim, body.rec .strip, body.rec .ban
 }
 .loading[hidden] { display: none !important; }
 @media (max-width: 520px) {
-  .brand h1 { font-size: 22px; }
-  .brand .eyebrow { font-size: 11px; }
+  .brand h1 { font-size: 26px; } .credit { display: none; }
   .teamNow { min-width: 0; padding: 0 2px; }
   .teamNow .tn { display: none; }
   .strip { bottom: calc(env(safe-area-inset-bottom, 0px) + 70px); }
   .strip button { width: 36px; height: 36px; }
   .strip button img { width: 26px; height: 26px; }
-  .keys { display: none; }
+  .brand .keys { display: none; }
+  .tags li { font-size: 10px; letter-spacing: 0.12em; }
   .dock { gap: 2px; padding: 5px; }
   .camLabel { min-width: 72px; padding: 4px 2px; }
   .camLabel .v { font-size: 14px; }
@@ -172,40 +187,44 @@ body.rec .dock, body.rec .brand, body.rec .scrim, body.rec .strip, body.rec .ban
 <canvas id="stage" aria-label="3D basketball arena with the selected team's Cup court"></canvas>
 
 <div class="scrim"></div>
-<div class="brand">
-  <div class="eyebrow">NBA Cup 2026 · unofficial fan build</div>
+<header class="brand">
   <h1>Cup Court Explorer</h1>
-  <div class="hint">Drag to orbit · scroll or pinch to zoom<span class="keys"> · ← → courts · ↑ ↓ camera · space tour</span></div>
-  <div class="hint">Not affiliated with the NBA · by <a href="https://jonhaines.design" style="color:inherit;pointer-events:auto">Jon Haines</a></div>
-</div>
+  <ul class="tags" aria-label="About this build">
+    <li>NBA Cup 2026</li>
+    <li>Team courts</li>
+    <li>Unofficial fan build</li>
+  </ul>
+  <p class="hint">Drag to orbit, scroll or pinch to zoom<span class="keys"><span class="k"><kbd>&larr;</kbd><kbd>&rarr;</kbd> Courts</span><span class="k"><kbd>&uarr;</kbd><kbd>&darr;</kbd> Camera</span><span class="k"><kbd>Space</kbd> Tour</span></span></p>
+</header>
+<p class="credit">Not affiliated with the NBA. Design and build by <a href="https://jonhaines.design">Jon Haines</a></p>
 
 <div class="strip" id="strip" role="group" aria-label="Jump to a court"></div>
 <div class="dock" id="dock" role="toolbar" aria-label="Controls">
   <div id="dockNormal" style="display: contents">
     <div class="cam" role="group" aria-label="Court">
-      <button class="iconBtn" id="teamPrev" type="button" aria-label="Previous court">◀</button>
+      <button class="iconBtn" id="teamPrev" type="button" aria-label="Previous court"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
       <div class="teamNow" aria-live="polite"><img id="teamLogo" alt=""><span class="tn"><span id="teamName">Mavericks</span><small id="teamCity">Dallas</small></span></div>
-      <button class="iconBtn" id="teamNext" type="button" aria-label="Next court">▶</button>
+      <button class="iconBtn" id="teamNext" type="button" aria-label="Next court"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg></button>
     </div>
     <span class="sep" aria-hidden="true"></span>
     <div class="cam">
-      <button class="iconBtn" id="camPrev" type="button" aria-label="Previous camera angle">◀</button>
+      <button class="iconBtn" id="camPrev" type="button" aria-label="Previous camera angle"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
       <button class="camLabel" id="camBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="popCam"><span class="k">Camera</span><span class="v" id="camName">Broadcast</span></button>
-      <button class="iconBtn" id="camNext" type="button" aria-label="Next camera angle">▶</button>
+      <button class="iconBtn" id="camNext" type="button" aria-label="Next camera angle"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg></button>
     </div>
     <span class="sep" aria-hidden="true"></span>
-    <button class="iconBtn" id="moreBtn" type="button" aria-label="Transitions and display options" aria-haspopup="dialog" aria-expanded="false" aria-controls="popMore">⋯</button>
-    <button class="iconBtn" id="play" type="button" aria-label="Start arena tour">▶</button>
+    <button class="iconBtn" id="moreBtn" type="button" aria-label="Transitions and display options" aria-haspopup="dialog" aria-expanded="false" aria-controls="popMore"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg></button>
+    <button class="iconBtn" id="play" type="button" aria-label="Start arena tour"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/></svg></button>
   </div>
   <div class="showRow" id="showRow" hidden>
     <span class="live">Arena tour</span><span id="showInfo"></span><span class="dots" id="dots" aria-hidden="true"></span>
-    <button id="stopBtn" type="button">■ Stop</button>
+    <button id="stopBtn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z" fill="currentColor" stroke="none"/></svg>Stop</button>
   </div>
 </div>
 
 <div class="pop" id="popCam" role="dialog" aria-label="Camera angle" hidden>
   <h2>Camera</h2>
-  <p class="sub">◀ ▶ in the dock flicks through these without opening this list.</p>
+  <p class="sub">The arrows in the dock step through these without opening this list.</p>
   <div class="camList" id="camList"></div>
 </div>
 <div class="pop" id="popMore" role="dialog" aria-label="Transitions" hidden>
@@ -219,7 +238,7 @@ body.rec .dock, body.rec .brand, body.rec .scrim, body.rec .strip, body.rec .ban
   <img id="bannerLogo" alt="">
   <div><div class="k">Now on the floor</div><div class="name" id="bannerName"></div><div class="meta" id="bannerMeta"></div></div>
 </div>
-<button class="iconBtn restore" id="restoreBtn" type="button" aria-label="Show controls" hidden>⋯</button>
+<button class="iconBtn restore" id="restoreBtn" type="button" aria-label="Show controls" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg></button>
 
 <div class="loading" id="loading">Laying the floor…</div>
 
@@ -576,7 +595,7 @@ function togglePop(id, btn) {
 addEventListener("keydown", e => { if (e.key === "Escape") { const b = openPop && openPop.btn; closePop(); if (b) b.focus(); } });
 canvas.addEventListener("pointerdown", closePop);
 
-// courts: logo strip (direct jump) + ◀ ▶ stepper + keyboard
+// courts: logo strip (direct jump) + arrow stepper + keyboard
 const strip = $("strip");
 for (let i = 0; i < SLOTS; i++) {
   const t = TEAMS[i], b = document.createElement("button"); b.type = "button";
