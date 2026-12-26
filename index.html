@@ -1,0 +1,882 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="A 3D arena for flipping through the 2026 NBA Cup courts. Unofficial fan build.">
+<title>Cup Court Explorer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500&display=swap">
+<style>
+/* Layout: full-bleed 3D arena; one pill dock bottom-centre, pickers open above it; a broadcast-style banner slides in while the court changes. Single dark look by design: it's an arena. */
+:root {
+  --bg: #06080c;
+  --deck: rgba(11, 14, 20, 0.82);
+  --line: rgba(214, 224, 240, 0.10);
+  --fg: #eef1f6;
+  --muted: #8d97a8;
+  --gold: #f1cf6c;
+  --chip: rgba(255, 255, 255, 0.05);
+  --chip-on: rgba(241, 207, 108, 0.14);
+  --display: "Barlow Condensed", "Arial Narrow", "Helvetica Neue", sans-serif;
+  --body: "Inter", system-ui, -apple-system, sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); overflow: hidden; }
+#stage { position: fixed; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
+
+.scrim { position: fixed; inset: 0 0 auto; height: calc(env(safe-area-inset-top, 0px) + 120px); z-index: 1; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(6, 8, 12, 0.9), rgba(6, 8, 12, 0)); }
+.brand {
+  position: fixed; z-index: 2; pointer-events: none;
+  top: calc(env(safe-area-inset-top, 0px) + 16px);
+  left: max(16px, env(safe-area-inset-left, 0px));
+  display: grid; gap: 2px;
+}
+.brand .eyebrow { font: 600 12px/1 var(--display); letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold); }
+.brand h1 { margin: 0; font: 700 28px/1 var(--display); letter-spacing: 0.01em; text-transform: uppercase; }
+.brand .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+.label { font: 600 11px/1 var(--display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+button {
+  font: 600 15px/1 var(--display); letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg);
+  background: var(--chip); border: 1px solid var(--line); border-radius: 8px;
+  padding: 9px 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+  transition: background 0.15s, border-color 0.15s, opacity 0.2s;
+}
+button:hover { background: rgba(255, 255, 255, 0.09); }
+button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--chip-on); border-color: var(--gold); }
+button:disabled { cursor: default; opacity: 0.4; border-style: dashed; background: transparent; }
+
+/* dock: one pill, bottom centre */
+.dock {
+  position: fixed; z-index: 3; left: 50%; transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+  display: flex; align-items: center; gap: 4px; padding: 6px; border-radius: 999px;
+  background: var(--deck); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--line); max-width: calc(100vw - 24px); transition: opacity 0.25s;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
+}
+.dock.busy { opacity: 0.5; }
+.dock .sep { width: 1px; height: 28px; background: var(--line); margin: 0 2px; flex: none; }
+.caret { color: var(--muted); font-size: 12px; }
+.cam { display: flex; align-items: center; gap: 2px; }
+.camLabel { display: grid; justify-items: center; gap: 3px; min-width: 96px; padding: 5px 6px; background: none; border-color: transparent; border-radius: 10px; }
+.camLabel .k { font: 600 10px/1 var(--display); letter-spacing: 0.14em; color: var(--muted); }
+.camLabel .v { font: 600 16px/1 var(--display); }
+.iconBtn { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 999px; font-size: 14px; flex: none; }
+#play { background: var(--gold); color: #1a1408; border-color: var(--gold); }
+.showRow { display: flex; align-items: center; gap: 12px; padding: 4px 4px 4px 14px; }
+.live { font: 600 14px/1 var(--display); letter-spacing: 0.08em; text-transform: uppercase; color: var(--gold); white-space: nowrap; }
+.live::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); margin-right: 8px; vertical-align: 1px; animation: pulse 1.4s infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+#showInfo { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.dots { display: flex; gap: 5px; }
+.dots i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, 0.18); }
+.dots i.done { background: rgba(255, 255, 255, 0.5); }
+.dots i.on { background: var(--gold); }
+
+/* court strip: one tap per court, sits just above the dock so nothing covers the floor */
+.strip {
+  position: fixed; z-index: 3; left: 50%; transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 78px);
+  display: flex; gap: 6px; padding: 5px; border-radius: 999px; max-width: calc(100vw - 24px); overflow-x: auto;
+  background: rgba(11, 14, 20, 0.6); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid var(--line);
+  scrollbar-width: none;
+}
+.strip::-webkit-scrollbar { display: none; }
+.strip button { width: 40px; height: 40px; padding: 4px; border-radius: 50%; justify-content: center; flex: none; background: transparent; border-color: transparent; }
+.strip button img { width: 30px; height: 30px; }
+.strip button[aria-pressed="true"] { border-color: var(--gold); background: var(--chip-on); }
+.strip button:disabled { border: 1px dashed rgba(141, 151, 168, 0.5); opacity: 0.45; font: 600 10px/1 var(--display); color: var(--muted); }
+.teamNow { display: flex; align-items: center; gap: 8px; min-width: 132px; padding: 0 4px; }
+.teamNow img { width: 30px; height: 30px; flex: none; }
+.teamNow .tn { display: grid; gap: 2px; }
+.teamNow .tn > span { font: 600 15px/1 var(--display); letter-spacing: 0.04em; text-transform: uppercase; }
+.teamNow small { font: 500 10px/1 var(--body); color: var(--muted); }
+body.clean .strip, .strip.showing { display: none; }
+
+/* pickers open above the dock */
+.pop {
+  position: fixed; z-index: 4; left: 50%; transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 134px);
+  width: min(440px, calc(100vw - 24px)); max-height: calc(100% - 140px); overflow: auto;
+  background: rgba(13, 16, 23, 0.96); border: 1px solid var(--line); border-radius: 16px;
+  padding: 16px; display: grid; gap: 12px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+}
+.pop h2 { margin: 0; font: 700 20px/1 var(--display); text-transform: uppercase; letter-spacing: 0.02em; }
+.pop .sub { margin: -6px 0 0; font-size: 12px; color: var(--muted); }
+.camList { display: grid; gap: 6px; }
+.camList button { display: grid; grid-template-columns: 64px 1fr; gap: 12px; text-align: left; padding: 8px; }
+.camList svg { width: 64px; height: 40px; }
+.camList .tn { display: grid; gap: 3px; }
+.camList small { font: 400 12px/1.3 var(--body); letter-spacing: 0; text-transform: none; color: var(--muted); }
+.wipeGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.wipeGrid button { justify-content: center; min-width: 0; }
+.popFoot { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-top: 4px; border-top: 1px solid var(--line); }
+.popFoot span { font-size: 12px; color: var(--muted); }
+
+/* "now on the floor" banner: the broadcast lower-third, only while the court changes */
+.banner {
+  position: fixed; z-index: 3; left: max(16px, env(safe-area-inset-left, 0px));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 140px);
+  display: flex; align-items: center; gap: 14px; padding: 12px 24px 12px 12px; max-width: calc(100vw - 32px);
+  background: rgba(8, 10, 15, 0.94); border-left: 5px solid var(--team, var(--gold)); border-radius: 4px 12px 12px 4px;
+  transform: translateX(calc(-100% - 48px)); transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.banner.on { transform: none; }
+.banner img { width: 52px; height: 52px; flex: none; }
+.banner .k { font: 600 11px/1 var(--display); letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold); }
+.banner .name { font: 700 36px/1 var(--display); text-transform: uppercase; letter-spacing: 0.01em; margin: 3px 0 4px; }
+.banner .meta { font-size: 12px; color: var(--muted); }
+
+/* clean mode for recordings */
+.restore { position: fixed; z-index: 3; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); }
+body.clean .dock, body.clean .brand, body.clean .scrim { display: none; }
+body.rec .dock, body.rec .brand, body.rec .scrim, body.rec .strip, body.rec .banner, body.rec .restore, body.rec .pop { display: none !important; }
+
+.loading {
+  position: fixed; inset: 0; z-index: 5; display: grid; place-items: center;
+  font: 600 14px/1 var(--display); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted);
+  background: var(--bg);
+}
+.loading[hidden] { display: none !important; }
+@media (max-width: 520px) {
+  .brand h1 { font-size: 22px; }
+  .brand .eyebrow { font-size: 11px; }
+  .teamNow { min-width: 0; padding: 0 2px; }
+  .teamNow .tn { display: none; }
+  .strip { bottom: calc(env(safe-area-inset-bottom, 0px) + 70px); }
+  .strip button { width: 36px; height: 36px; }
+  .strip button img { width: 26px; height: 26px; }
+  .keys { display: none; }
+  .dock { gap: 2px; padding: 5px; }
+  .camLabel { min-width: 72px; padding: 4px 2px; }
+  .camLabel .v { font-size: 14px; }
+  .iconBtn { width: 34px; height: 34px; }
+  .banner { bottom: calc(env(safe-area-inset-bottom, 0px) + 122px); }
+  .banner .name { font-size: 28px; }
+  .banner img { width: 42px; height: 42px; }
+  #showInfo { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .banner, .dock, button { transition: none; } .live::before { animation: none; } }
+</style>
+</head>
+<body>
+
+<canvas id="stage" aria-label="3D basketball arena with the selected team's Cup court"></canvas>
+
+<div class="scrim"></div>
+<div class="brand">
+  <div class="eyebrow">NBA Cup 2026 · unofficial fan build</div>
+  <h1>Cup Court Explorer</h1>
+  <div class="hint">Drag to orbit · scroll or pinch to zoom<span class="keys"> · ← → courts · ↑ ↓ camera · space tour</span></div>
+  <div class="hint">Not affiliated with the NBA · by <a href="https://jonhaines.design" style="color:inherit;pointer-events:auto">Jon Haines</a></div>
+</div>
+
+<div class="strip" id="strip" role="group" aria-label="Jump to a court"></div>
+<div class="dock" id="dock" role="toolbar" aria-label="Controls">
+  <div id="dockNormal" style="display: contents">
+    <div class="cam" role="group" aria-label="Court">
+      <button class="iconBtn" id="teamPrev" type="button" aria-label="Previous court">◀</button>
+      <div class="teamNow" aria-live="polite"><img id="teamLogo" alt=""><span class="tn"><span id="teamName">Mavericks</span><small id="teamCity">Dallas</small></span></div>
+      <button class="iconBtn" id="teamNext" type="button" aria-label="Next court">▶</button>
+    </div>
+    <span class="sep" aria-hidden="true"></span>
+    <div class="cam">
+      <button class="iconBtn" id="camPrev" type="button" aria-label="Previous camera angle">◀</button>
+      <button class="camLabel" id="camBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="popCam"><span class="k">Camera</span><span class="v" id="camName">Broadcast</span></button>
+      <button class="iconBtn" id="camNext" type="button" aria-label="Next camera angle">▶</button>
+    </div>
+    <span class="sep" aria-hidden="true"></span>
+    <button class="iconBtn" id="moreBtn" type="button" aria-label="Transitions and display options" aria-haspopup="dialog" aria-expanded="false" aria-controls="popMore">⋯</button>
+    <button class="iconBtn" id="play" type="button" aria-label="Start arena tour">▶</button>
+  </div>
+  <div class="showRow" id="showRow" hidden>
+    <span class="live">Arena tour</span><span id="showInfo"></span><span class="dots" id="dots" aria-hidden="true"></span>
+    <button id="stopBtn" type="button">■ Stop</button>
+  </div>
+</div>
+
+<div class="pop" id="popCam" role="dialog" aria-label="Camera angle" hidden>
+  <h2>Camera</h2>
+  <p class="sub">◀ ▶ in the dock flicks through these without opening this list.</p>
+  <div class="camList" id="camList"></div>
+</div>
+<div class="pop" id="popMore" role="dialog" aria-label="Transitions" hidden>
+  <h2>Transition</h2>
+  <p class="sub">How the floor changes when you switch courts.</p>
+  <div class="wipeGrid" id="wipes"></div>
+  <div class="popFoot"><span>Hide everything for a clean screen recording.</span><button id="hideBtn" type="button">Hide controls</button></div>
+</div>
+
+<div class="banner" id="banner" aria-live="polite">
+  <img id="bannerLogo" alt="">
+  <div><div class="k">Now on the floor</div><div class="name" id="bannerName"></div><div class="meta" id="bannerMeta"></div></div>
+</div>
+<button class="iconBtn restore" id="restoreBtn" type="button" aria-label="Show controls" hidden>⋯</button>
+
+<div class="loading" id="loading">Laying the floor…</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(() => {
+// ---------- data ----------
+const TEAMS = [
+  { id: "dal", name: "Mavericks", city: "Dallas", tex: "courts/dal_2026.jpg", logo: "courts/dal_primary.svg",
+    bands: ["#0064b1", "#bbc4ca"], led: "#0a6fd0", screen: "#0b2240" },
+  { id: "den", name: "Nuggets", city: "Denver", tex: "courts/den_2026.jpg", logo: "courts/den_primary.svg",
+    bands: ["#fec524", "#0e2240"], led: "#fec524", screen: "#0e2240" },
+  { id: "atl", name: "Hawks", city: "Atlanta", tex: "courts/atl_2026.jpg", logo: "courts/atl_primary.svg",
+    bands: ["#e03a3e", "#fdb927"], led: "#e03a3e", screen: "#26282a" },
+  { id: "phi", name: "76ers", city: "Philadelphia", tex: "courts/phi_2026.jpg", logo: "courts/phi_primary.svg",
+    bands: ["#006bb6", "#ed174c"], led: "#006bb6", screen: "#002b5c" },
+  { id: "det", name: "Pistons", city: "Detroit", tex: "courts/det_2026.jpg", logo: "courts/det_primary.svg",
+    bands: ["#c8102e", "#1d42ba"], led: "#c8102e", screen: "#1d428a" },
+  { id: "bos", name: "Celtics", city: "Boston", tex: "courts/bos_2026.jpg", logo: "courts/bos_primary.svg",
+    bands: ["#007a33", "#ba9653"], led: "#007a33", screen: "#0b2a1a" },
+  { id: "sas", name: "Spurs", city: "San Antonio", tex: "courts/sas_2026.jpg", logo: "courts/sas_primary.svg",
+    bands: ["#c4ced4", "#1b1b1b"], led: "#c4ced4", screen: "#111111" },
+  { id: "por", name: "Trail Blazers", city: "Portland", tex: "courts/por_2026.jpg", logo: "courts/por_primary.svg",
+    bands: ["#e03a3e", "#1b1b1b"], led: "#e03a3e", screen: "#111111" },
+  { id: "mem", name: "Grizzlies", city: "Memphis", tex: "courts/mem_2026.jpg", logo: "courts/mem_primary.svg",
+    bands: ["#5d76a9", "#12173f"], led: "#5d76a9", screen: "#12173f" },
+];
+// presets in feet: court centre at origin, long axis x, broadcast side +z
+const VIEWS = [
+  { id: "broadcast", label: "Broadcast", pos: [0, 34, 80], tgt: [0, 0, 2] },
+  { id: "corner", label: "Corner", pos: [-62, 30, 50], tgt: [0, 0, 0] },
+  { id: "overhead", label: "Overhead", pos: [0, 124, 9], tgt: [0, 0, 9] },
+  { id: "baseline", label: "Baseline", pos: [-80, 17, 17], tgt: [6, 2, -3] },
+  { id: "courtside", label: "Floor", pos: [16, 5, 36], tgt: [-8, 4, -4] },
+];
+const WIPES = [{ id: "auto", label: "Alternate" }, { id: "bands", label: "Bands" }, { id: "blinds", label: "Blinds" },
+               { id: "brush", label: "Brush" }, { id: "tiles", label: "Tiles" }];
+const CYCLE = ["bands", "blinds", "brush", "tiles"];
+const DUR = { bands: 1000, blinds: 1000, brush: 1500, lights: 2500, tiles: 1800 };
+const MODE = { bands: 0, blinds: 1, brush: 2, lights: 3, tiles: 0 };
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Record mode (?rec=1): no UI, a virtual clock, and window.__rec.step(t) renders the frame at t seconds.
+// Used by courts/record_tour.js to capture the arena tour frame by frame for AthleticFigures videos.
+const QS = new URLSearchParams(location.search);
+const REC = QS.has("rec");
+let VT = 0;
+const NOW = () => (REC ? VT : performance.now());
+const AIM_Y = +(QS.get("aim") || 1.5);   // raise the aim point to sit the court lower in a tall frame
+const ZOOM = +(QS.get("zoom") || 1);      // >1 pulls the tour camera further out
+const AF = REC && QS.get("style") === "af"; // AthleticFigures look: court floats on a transparent background, no arena
+const MIX = REC && QS.get("style") === "mix"; // arena kept, but no sky/fog, so it can fade into the graph paper in Remotion
+
+// ---------- renderer / scene ----------
+const canvas = document.getElementById("stage");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: REC, alpha: AF || MIX });
+renderer.setPixelRatio(REC ? 1 : Math.min(devicePixelRatio, 2));
+renderer.outputEncoding = THREE.sRGBEncoding;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05070b);
+scene.fog = new THREE.Fog(0x05070b, 260, 520);
+const camera = new THREE.PerspectiveCamera(40, 1, 2, 900);
+const controls = new THREE.OrbitControls(camera, canvas);
+controls.enableDamping = true; controls.dampingFactor = 0.08;
+controls.maxPolarAngle = 1.48; controls.minDistance = 14; controls.maxDistance = 300;
+controls.autoRotateSpeed = 0.6;
+
+// environment for floor reflections: dark box with a grid of bright light banks + an LED ring
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envScene = new THREE.Scene();
+envScene.background = new THREE.Color(0x030406);
+const bank = new THREE.MeshBasicMaterial({ color: new THREE.Color().setScalar(9) });
+for (const x of [-36, -12, 12, 36]) for (const z of [-22, 22]) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(10, 4), bank);
+  m.position.set(x, 70, z); m.rotation.x = Math.PI / 2; envScene.add(m);
+}
+const envRing = new THREE.Mesh(new THREE.CylinderGeometry(90, 90, 3, 48, 1, true),
+  new THREE.MeshBasicMaterial({ color: new THREE.Color(0.1, 0.2, 0.5), side: THREE.BackSide }));
+envRing.position.y = 22; envScene.add(envRing);
+scene.environment = pmrem.fromScene(envScene, 0.015).texture;
+
+const ambient = new THREE.AmbientLight(0xffffff, 0.78); scene.add(ambient);
+const key = new THREE.DirectionalLight(0xfff6ea, 0.35); key.position.set(10, 80, 30); scene.add(key);
+// spotlight for the lights-out transition: a pool on the centre logo while the arena is dark
+const spot = new THREE.SpotLight(0xfff4e0, 0, 0, 0.13, 0.55, 0); spot.position.set(0, 72, 0);
+scene.add(spot); scene.add(spot.target);
+
+// ---------- floor: wipe compositor -> render target -> glossy floor ----------
+const FW = 114, FH = 66;
+const RT_W = 4096, RT_H = Math.round(4096 * FH / FW);
+const rt = new THREE.WebGLRenderTarget(RT_W, RT_H, { encoding: THREE.sRGBEncoding, generateMipmaps: true,
+  minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+rt.texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+const comp = new THREE.ShaderMaterial({
+  uniforms: { A: { value: null }, B: { value: null }, p: { value: 0 }, mode: { value: 0 },
+              c1: { value: new THREE.Color() }, c2: { value: new THREE.Color() }, sec: { value: new THREE.Vector4(1, 1, 1, 1) } },
+  vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
+  fragmentShader: `
+    uniform sampler2D A, B; uniform float p; uniform int mode; uniform vec3 c1, c2; uniform vec4 sec; varying vec2 vUv;
+    vec3 lin(vec3 c){ return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+    float hash(float n){ return fract(sin(n * 127.1) * 43758.5453); }
+    float vnoise(vec2 x){ vec2 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+      float n = i.x + i.y * 57.0;
+      return mix(mix(hash(n), hash(n + 1.0), f.x), mix(hash(n + 57.0), hash(n + 58.0), f.x), f.y); }
+    // one layer of dry-brush strokes: rows with wobbly edges, each starting at its own moment, ragged bristle heads
+    float strokes(float u, float v, float R, float seed, float p){
+      float rv = v * R + (vnoise(vec2(u * 9.0, seed)) - 0.5) * 0.5;
+      float r = floor(rv), inrow = fract(rv);
+      float start = hash(r + seed) * 0.55;
+      float head = (p * 1.55 - start) * 1.3;
+      float bristle = (vnoise(vec2(inrow * 40.0, r + seed)) - 0.5) * 0.07;
+      float gap = 0.1 * (1.0 - p);
+      return step(u, head + bristle) * step(gap, inrow) * step(inrow, 1.0 - gap);
+    }
+    void main(){
+      vec3 col = texture2D(A, vUv).rgb, nxt = texture2D(B, vUv).rgb;
+      float u = vUv.x;
+      if (mode == 0) {            // colour bands: six staggered rows sweep left to right
+        float R = 6.0, S = 0.10, E = 0.34;
+        float q = clamp(p * (1.0 + S * (R - 1.0)) - floor(vUv.y * R) * S, 0.0, 1.0);
+        float f = q * (1.0 + E);
+        float inside = step(u, f), half_ = step(u, f - E * 0.5), rev = step(u, f - E);
+        col = mix(col, c1, inside - half_); col = mix(col, c2, half_ - rev); col = mix(col, nxt, rev);
+      } else if (mode == 2) {     // brush: the new court is painted on in two staggered layers of strokes
+        float m = max(strokes(u, vUv.y, 22.0, 1.0, p), strokes(u, vUv.y + 0.023, 22.0, 7.3, p - 0.1));
+        col = mix(col, nxt, p >= 0.999 ? 1.0 : m);
+      } else if (mode == 3) {     // lights out: hard swap in the dark, then four light banks snap on
+        col = p >= 0.5 ? nxt : col;
+        int si = int(clamp(floor(u * 4.0), 0.0, 3.0));
+        col *= si == 0 ? sec.x : si == 1 ? sec.y : si == 2 ? sec.z : sec.w;
+      } else {                    // blinds: nine slats close in team colour, then open on the new court
+        float M = 9.0, S = 0.05, vv = vUv.y * M;
+        float d = abs(fract(vv) - 0.5) * 2.0;
+        float q = clamp(p * (1.0 + S * (M - 1.0)) - floor(vv) * S, 0.0, 1.0);
+        col = mix(col, c1, step(d, q * 2.1)); col = mix(col, nxt, step(d, q * 2.1 - 1.05));
+      }
+      gl_FragColor = vec4(lin(col), 1.0);
+    }`,
+  depthTest: false, depthWrite: false,
+});
+const compScene = new THREE.Scene();
+compScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), comp));
+const compCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+function composite() {
+  renderer.setRenderTarget(rt); renderer.render(compScene, compCam); renderer.setRenderTarget(null);
+}
+
+// boards: a small canvas texture of maple strips used as a roughness/bump hint
+const boardCv = document.createElement("canvas"); boardCv.width = 64; boardCv.height = 512;
+{ const g = boardCv.getContext("2d"); g.fillStyle = "#7a7a7a"; g.fillRect(0, 0, 64, 512);
+  for (let y = 0; y < 512; y += 16) { g.fillStyle = `rgb(${110 + Math.random() * 40|0},${110 + Math.random() * 40|0},${110 + Math.random() * 40|0})`;
+    g.fillRect(0, y, 64, 15); } }
+const boards = new THREE.CanvasTexture(boardCv);
+boards.wrapS = boards.wrapT = THREE.RepeatWrapping; boards.repeat.set(FW / 12, FH / 6);   // one tile = 32 boards of 2.25" = 6 ft
+const floorMat = new THREE.MeshStandardMaterial({ map: rt.texture, roughness: 0.32, metalness: 0,
+  roughnessMap: boards, envMapIntensity: 0.9 });
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(FW, FH), floorMat);
+floor.rotation.x = -Math.PI / 2; scene.add(floor);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), new THREE.MeshStandardMaterial({ color: 0x07080b, roughness: 0.6 }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = -0.6; scene.add(ground);
+
+// tile flip: a 5x5 grid of floor tiles, old court on top, new court underneath; each flips over from centre court out
+const TN = 5, TW = FW / TN, TH = FH / TN;
+const tileFront = new THREE.MeshStandardMaterial({ roughness: 0.32, envMapIntensity: 0.9 });
+const tileBack = new THREE.MeshStandardMaterial({ roughness: 0.32, envMapIntensity: 0.9 });
+const tileGroup = new THREE.Group(); tileGroup.visible = false; scene.add(tileGroup);
+const tiles = [];
+for (let i = 0; i < TN; i++) for (let j = 0; j < TN; j++) {
+  const g = new THREE.PlaneGeometry(TW - 0.12, TH - 0.12), uv = g.attributes.uv;
+  for (let k = 0; k < uv.count; k++) uv.setXY(k, (i + uv.getX(k)) / TN, (TN - 1 - j + uv.getY(k)) / TN);
+  g.rotateX(-Math.PI / 2);
+  const gb = g.clone(); gb.rotateZ(Math.PI);                     // faces down, mirrored: right way up after the flip
+  const pivot = new THREE.Group();
+  const cx = -FW / 2 + TW * (i + 0.5), cz = -FH / 2 + TH * (j + 0.5);
+  pivot.position.set(cx, 0.02, cz);
+  pivot.add(new THREE.Mesh(g, tileFront), new THREE.Mesh(gb, tileBack));
+  tileGroup.add(pivot);
+  tiles.push({ pivot, delay: Math.hypot(cx / (FW / 2), cz / (FH / 2)) / Math.SQRT2 * 0.55 });
+}
+
+// ---------- team colour that follows the court ----------
+const ledMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(TEAMS[0].led) });
+// Stands cut-away: when the camera is out in (or behind) the seating, the wedge of bowl on the camera's side is
+// dropped per fragment, so the floor is never hidden. Directions are measured in the bowl's own (stretched) shape.
+const BOWL_A = 64, BOWL_B = 43;
+const cutU = { uCamDir: { value: new THREE.Vector2(0, 1) }, uCut: { value: 0 } };
+function cutaway(mat) {
+  mat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, cutU);
+    sh.vertexShader = "varying vec3 vCutP;\n" + sh.vertexShader.replace("#include <project_vertex>",
+      "#include <project_vertex>\n vCutP = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    sh.fragmentShader = "uniform vec2 uCamDir; uniform float uCut; varying vec3 vCutP;\n" + sh.fragmentShader.replace("void main() {",
+      "void main() {\n if (uCut > 0.5 && dot(normalize(vCutP.xz / vec2(" + BOWL_A + ".0, " + BOWL_B + ".0)), uCamDir) > 0.5) discard;");
+  };
+  return mat;
+}
+cutaway(ledMat);
+function updateCut() {
+  const x = camera.position.x / BOWL_A, z = camera.position.z / BOWL_B;
+  const reach = Math.pow(Math.pow(Math.abs(x), 5) + Math.pow(Math.abs(z), 5), 1 / 5);  // >1 means out over the seats
+  cutU.uCut.value = reach > 0.9 ? 1 : 0;
+  cutU.uCamDir.value.set(x, z).normalize();
+}
+
+// ---------- arena ----------
+function box(w, h, d, mat, x, y, z) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); scene.add(m); return m; }
+(function bowl() {
+  const a0 = 64, b0 = 43, tiers = 26, run = 2.8, rise = 1.45, N = 180, P = 5;
+  const ring = (off, y) => { const pts = [];
+    for (let i = 0; i < N; i++) { const t = 2 * Math.PI * i / N, c = Math.cos(t), s = Math.sin(t);
+      pts.push(new THREE.Vector3((a0 + off) * Math.sign(c) * Math.abs(c) ** (2 / P), y, (b0 + off) * Math.sign(s) * Math.abs(s) ** (2 / P))); }
+    return pts; };
+  const buckets = { riser: { p: [], c: [] }, crowd: { p: [], c: [] }, led: { p: [], c: [] } };
+  const quad = (bk, A, B, C, D, col) => { for (const v of [A, B, C, A, C, D]) { bk.p.push(v.x, v.y, v.z); bk.c.push(col.r, col.g, col.b); } };
+  const tmp = new THREE.Color();
+  for (let t = 0; t < tiers; t++) {
+    const lo = ring(t * run, t * rise), hi = ring(t * run, (t + 1) * rise), back = ring((t + 1) * run, (t + 1) * rise);
+    const isLed = t === 11 || t === tiers - 1;
+    for (let i = 0; i < N; i++) { const j = (i + 1) % N;
+      quad(isLed ? buckets.led : buckets.riser, lo[i], lo[j], hi[j], hi[i], tmp.setRGB(0.006, 0.007, 0.01));
+      const k = Math.random(), lum = 0.008 + Math.random() * 0.05;
+      tmp.setRGB(lum * (0.8 + 0.4 * k), lum * 0.9, lum * (1.2 - 0.4 * k));
+      quad(buckets.crowd, hi[i], hi[j], back[j], back[i], tmp); }
+  }
+  const mk = (bk, mat) => { const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(bk.p, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(bk.c, 3));
+    g.computeVertexNormals(); scene.add(new THREE.Mesh(g, mat)); };
+  const rm = cutaway(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  const cm = cutaway(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  mk(buckets.riser, rm); mk(buckets.crowd, cm); window.__stands = [rm, cm];
+  mk(buckets.led, ledMat);
+})();
+const dark = new THREE.MeshStandardMaterial({ color: 0x0b0e15, roughness: 0.5 });
+box(34, 3, 2.6, dark, 0, 1.5, -37.5); box(33.6, 2.2, 0.1, ledMat, 0, 1.6, -36.15);           // scorer's table
+for (const s of [-1, 1]) { box(22, 1.8, 2.4, dark, s * 30, 0.9, -37.5);
+  for (let i = 0; i < 10; i++) box(1.4, 3.2, 1.2, dark, s * (20 + i * 2.1), 1.6, -38.8); }
+
+// hoops
+const steel = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.3, metalness: 1 });
+const pad = new THREE.MeshStandardMaterial({ color: 0x0b1530, roughness: 0.55 });
+const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4 });
+const glass = new THREE.MeshPhysicalMaterial({ color: 0xe8f2ff, roughness: 0.05, transparent: true, opacity: 0.22 });
+const rim = new THREE.MeshStandardMaterial({ color: 0xe0480e, roughness: 0.35, metalness: 0.5 });
+const net = new THREE.MeshBasicMaterial({ color: 0xf2f2f2, wireframe: true, transparent: true, opacity: 0.8 });
+for (const s of [-1, 1]) {
+  const bx = s * 43, hx = s * (47 - 5.25);
+  box(5, 4.8, 3.2, pad, s * 53.5, 2.4, 0); box(1, 6.5, 1, pad, s * 52.2, 7.5, 0); box(10.5, 0.7, 0.7, steel, s * 47.6, 11.6, 0);
+  box(0.12, 3.5, 6, glass, bx, 10.75, 0);
+  for (const dy of [1.72, -1.72]) box(0.04, 0.07, 6, white, bx - s * 0.07, 10.75 + dy, 0);
+  for (const dz of [2.97, -2.97]) box(0.04, 3.5, 0.07, white, bx - s * 0.07, 10.75, dz);
+  const r = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.04, 8, 32), rim); r.rotation.x = Math.PI / 2; r.position.set(hx, 10, 0); scene.add(r);
+  const n = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.5, 1.5, 12, 3, true), net); n.position.set(hx, 9.25, 0); scene.add(n);
+}
+
+// ---------- textures + state ----------
+const loader = new THREE.TextureLoader();
+const texs = {}, texsS = {};   // raw (for the sRGB compositor) and sRGB-decoded copies (for the tiles)
+let standMats = [];
+let current = 0, wipeCount = 0, wipe = null, tween = null;
+let wipeMode = "auto";
+
+function setStatic(i) {
+  comp.uniforms.sec.value.set(1, 1, 1, 1);
+  comp.uniforms.A.value = texs[TEAMS[i].id]; comp.uniforms.B.value = texs[TEAMS[i].id]; comp.uniforms.p.value = 0; composite();
+}
+function goTeam(i) {
+  if (i === current && !wipe) return;
+  if (wipe) finishWipe();
+  const type = wipeMode === "auto" ? CYCLE[wipeCount % CYCLE.length] : wipeMode;
+  wipeCount++;
+  const t = TEAMS[i];
+  comp.uniforms.A.value = texs[TEAMS[current].id]; comp.uniforms.B.value = texs[t.id];
+  comp.uniforms.mode.value = MODE[type];
+  if (type === "tiles") {
+    tileFront.map = texsS[TEAMS[current].id]; tileBack.map = texsS[t.id];
+    tileFront.needsUpdate = tileBack.needsUpdate = true;
+    for (const tl of tiles) { tl.pivot.rotation.z = 0; tl.pivot.position.y = 0.02; }
+    tileGroup.visible = true; floor.visible = false;
+  }
+  // raw sRGB values: the compositor works in sRGB and linearises at the end
+  comp.uniforms.c1.value.setStyle(t.bands[0]); comp.uniforms.c2.value.setStyle(t.bands[1]);
+  wipe = { type, from: current, to: i, t0: NOW(), dur: reduce ? 300 : DUR[type],
+           led0: ledMat.color.clone(), led1: new THREE.Color(t.led) };
+  current = i; syncTeamButtons(); onWipeStart(t, type);
+}
+function resetLights() {
+  ambient.intensity = 0.78; key.intensity = 0.35; floorMat.envMapIntensity = 0.9; spot.intensity = 0;
+  for (const m of window.__stands) m.color.setScalar(1);
+}
+function finishWipe() {
+  const w = wipe; wipe = null; ledMat.color.copy(w.led1);
+  resetLights(); tileGroup.visible = false; floor.visible = true; setStatic(w.to);
+  onWipeEnd();
+  if (showing) scheduleNext();
+}
+const clamp01 = x => Math.min(1, Math.max(0, x));
+const smooth = x => { x = clamp01(x); return x * x * (3 - 2 * x); };
+function stepLights(w, k) {
+  // 0-0.28 arena fades to black; spotlight pool on the logo; court swaps in the dark at 0.4;
+  // from 0.5 four light banks clunk on (centre pair first), then the stands and the LED ring come back
+  const L = k < 0.5 ? 1 - 0.96 * smooth(k / 0.28) : 1;
+  ambient.intensity = 0.78 * L; key.intensity = 0.35 * L;
+  spot.intensity = 2.4 * smooth((k - 0.1) / 0.2) * (1 - smooth((k - 0.56) / 0.18));
+  const order = [1, 2, 0, 3], sec = [1, 1, 1, 1];
+  if (k >= 0.5) order.forEach((si, n) => { const t0 = 0.52 + n * 0.08; sec[si] = k >= t0 ? Math.min(1, 0.04 + (k - t0) / 0.025) : 0.04; });
+  comp.uniforms.sec.value.set(...sec);
+  floorMat.envMapIntensity = 0.9 * (k < 0.5 ? L : (sec[0] + sec[1] + sec[2] + sec[3]) / 4);
+  const C = k < 0.5 ? 1 - 0.88 * smooth(k / 0.28) : 0.12 + 0.88 * smooth((k - 0.8) / 0.18);
+  for (const m of window.__stands) m.color.setScalar(C);
+  if (k < 0.8) ledMat.color.copy(w.led0).multiplyScalar(1 - 0.95 * smooth(k / 0.28));
+  else ledMat.color.copy(w.led1);
+  comp.uniforms.p.value = k >= 0.4 ? 1 : 0; composite();
+}
+function stepTiles(k) {
+  for (const tl of tiles) {
+    const e = ease(clamp01((k - tl.delay) / 0.45));
+    tl.pivot.rotation.z = Math.PI * e; tl.pivot.position.y = 0.02 + Math.sin(Math.PI * e) * 2.6;
+  }
+}
+
+function goView(id, instant) {
+  const v = VIEWS.find(x => x.id === id);
+  const tgt = new THREE.Vector3(...v.tgt);
+  const off = new THREE.Vector3(...v.pos).sub(tgt);
+  const aspect = innerWidth / innerHeight;
+  if (aspect < 1.2) {   // tall screens: back off and look down more steeply so the long court fills the narrow frame
+    off.multiplyScalar(1 + (1.2 - aspect) * 1.9);
+    if (v.id !== "overhead") off.y *= 1 + (1.2 - aspect) * 1.4;
+  }
+  const pos = tgt.clone().add(off);
+  if (instant || reduce) { camera.position.copy(pos); controls.target.copy(tgt); controls.update(); }
+  else tween = { p0: camera.position.clone(), p1: pos, t0c: controls.target.clone(), t1: tgt, start: NOW(), dur: 1300 };
+  activeView = id; syncViewButtons();
+}
+let activeView = "broadcast";
+
+// ---------- UI: dock + pickers + banner ----------
+const $ = id => document.getElementById(id);
+const VIEW_INFO = {
+  broadcast: ["High sideline, like the TV feed", [32, 37]], corner: ["Three-quarter view from the corner", [6, 35]],
+  overhead: ["Straight down on the whole court", [32, 20]], baseline: ["Behind the hoop, off to one side", [3, 26]],
+  courtside: ["Courtside, at player height", [44, 32]],
+};
+const SLOTS = Math.max(8, TEAMS.length);
+const dock = $("dock"), banner = $("banner");
+let openPop = null;
+function closePop() { if (!openPop) return; $(openPop.id).hidden = true; openPop.btn.setAttribute("aria-expanded", "false"); openPop = null; }
+function togglePop(id, btn) {
+  if (openPop && openPop.id === id) return closePop();
+  closePop(); $(id).hidden = false; btn.setAttribute("aria-expanded", "true"); openPop = { id, btn };
+  const first = $(id).querySelector('button[aria-pressed="true"]') || $(id).querySelector("button:not(:disabled)");
+  if (first) first.focus({ preventScroll: true });
+}
+addEventListener("keydown", e => { if (e.key === "Escape") { const b = openPop && openPop.btn; closePop(); if (b) b.focus(); } });
+canvas.addEventListener("pointerdown", closePop);
+
+// courts: logo strip (direct jump) + ◀ ▶ stepper + keyboard
+const strip = $("strip");
+for (let i = 0; i < SLOTS; i++) {
+  const t = TEAMS[i], b = document.createElement("button"); b.type = "button";
+  if (t) { b.id = "team-" + t.id; b.title = `${t.city} ${t.name}`; b.setAttribute("aria-label", `${t.city} ${t.name}`);
+    b.innerHTML = `<img src="${t.logo}" alt="">`; b.addEventListener("click", () => { closePop(); stopShow(); goTeam(i); }); }
+  else { b.disabled = true; b.textContent = "TBD"; b.title = "Knockout slot: fills in when the field is set"; }
+  strip.appendChild(b);
+}
+function stepTeam(d) { closePop(); stopShow(); goTeam((current + d + TEAMS.length) % TEAMS.length); }
+$("teamPrev").addEventListener("click", () => stepTeam(-1));
+$("teamNext").addEventListener("click", () => stepTeam(1));
+addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key;
+  if (k === "ArrowRight" || k === "ArrowLeft") { e.preventDefault(); stepTeam(k === "ArrowRight" ? 1 : -1); }
+  else if (k === "ArrowUp" || k === "ArrowDown") { e.preventDefault(); stepCam(k === "ArrowUp" ? 1 : -1); }
+  else if (k === " " && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); showing ? stopShow() : startShow(); }
+  else if (/^[1-9]$/.test(k) && TEAMS[+k - 1]) { stopShow(); goTeam(+k - 1); }
+});
+function syncTeamButtons() {
+  const t = TEAMS[current];
+  TEAMS.forEach((x, i) => $("team-" + x.id).setAttribute("aria-pressed", i === current));
+  $("teamLogo").src = t.logo; $("teamName").textContent = t.name; $("teamCity").textContent = t.city;
+  syncDots();
+}
+
+// cameras
+const camList = $("camList");
+VIEWS.forEach(v => {
+  const [desc, [cx, cy]] = VIEW_INFO[v.id], b = document.createElement("button"); b.type = "button"; b.id = "view-" + v.id;
+  b.innerHTML = `<svg viewBox="0 0 64 40" aria-hidden="true"><rect x="12" y="9" width="40" height="22" rx="2" fill="none" stroke="currentColor" stroke-opacity="0.45"/>
+    <line x1="32" y1="9" x2="32" y2="31" stroke="currentColor" stroke-opacity="0.45"/><circle cx="${cx}" cy="${cy}" r="3.5" fill="#f1cf6c"/></svg>
+    <span class="tn">${v.label}<small>${desc}</small></span>`;
+  b.addEventListener("click", () => { closePop(); controls.autoRotate = false; goView(v.id); });
+  camList.appendChild(b);
+});
+function stepCam(d) {
+  const i = Math.max(0, VIEWS.findIndex(v => v.id === activeView));
+  const n = activeView ? (i + d + VIEWS.length) % VIEWS.length : 0;
+  controls.autoRotate = false; goView(VIEWS[n].id);
+}
+$("camPrev").addEventListener("click", () => stepCam(-1));
+$("camNext").addEventListener("click", () => stepCam(1));
+$("camBtn").addEventListener("click", e => togglePop("popCam", e.currentTarget));
+function syncViewButtons() {
+  VIEWS.forEach(v => $("view-" + v.id).setAttribute("aria-pressed", v.id === activeView));
+  $("camName").textContent = activeView ? VIEWS.find(v => v.id === activeView).label : "Free";
+}
+
+// transitions + clean mode
+const wipesEl = $("wipes");
+WIPES.forEach(w => { const b = document.createElement("button"); b.type = "button"; b.id = "wipe-" + w.id; b.textContent = w.label;
+  b.addEventListener("click", () => { wipeMode = w.id; syncWipeButtons(); }); wipesEl.appendChild(b); });
+function syncWipeButtons() { WIPES.forEach(w => $("wipe-" + w.id).setAttribute("aria-pressed", w.id === wipeMode)); }
+syncWipeButtons();
+$("moreBtn").addEventListener("click", e => togglePop("popMore", e.currentTarget));
+$("hideBtn").addEventListener("click", () => { closePop(); document.body.classList.add("clean"); $("restoreBtn").hidden = false; });
+$("restoreBtn").addEventListener("click", () => { document.body.classList.remove("clean"); $("restoreBtn").hidden = true; $("teamNext").focus(); });
+
+// banner + dock state around each transition
+let bannerTimer = null;
+const wipeLabel = id => (WIPES.find(w => w.id === id) || {}).label || id;
+function onWipeStart(t, type) {
+  closePop(); dock.classList.add("busy"); clearTimeout(bannerTimer);
+  $("bannerLogo").src = t.logo; $("bannerName").textContent = t.name;
+  $("bannerMeta").textContent = `${t.city} · 2026 Cup court · ${wipeLabel(type)}`;
+  banner.style.setProperty("--team", t.bands[0]); banner.classList.add("on");
+}
+function onWipeEnd() { dock.classList.remove("busy"); clearTimeout(bannerTimer); bannerTimer = setTimeout(() => banner.classList.remove("on"), 1800); }
+
+// showcase
+let showTimer = null, showing = false;
+function syncDots() {
+  const d = $("dots"); d.innerHTML = "";
+  for (let i = 0; i < TEAMS.length; i++) { const e = document.createElement("i"); e.className = i === current ? "on" : i < current ? "done" : ""; d.appendChild(e); }
+  $("showInfo").textContent = `Court ${current + 1} of ${TEAMS.length}`;
+}
+// Arena tour: the camera drifts round the arena on a slow, breathing orbit (height, distance and aim all ease in and
+// out), and the floor changes to the next court every few seconds. Touching the court or any control hands it back.
+const TOUR_LAP = 48;                       // seconds per full lap of the arena
+let tour = null;
+function tallK() { const a = innerWidth / innerHeight; return a < 1.2 ? [1 + (1.2 - a) * 1.9, 1 + (1.2 - a) * 1.4] : [1, 1]; }
+function tourPose(a) {
+  const [k0, ky] = tallK(), k = k0 * ZOOM;
+  const rx = (66 + 6 * Math.sin(a * 0.5 + 0.6)) * k, rz = (46 + 4 * Math.sin(a * 0.5 + 2.1)) * k;
+  const y = (31 + 7 * Math.sin(a * 0.75 + 1.3)) * k * ky;   // always well above the backboards (top at 12.5 ft)
+  return { pos: new THREE.Vector3(rx * Math.cos(a), y, rz * Math.sin(a)),
+           tgt: new THREE.Vector3(9 * Math.sin(a * 0.6), AIM_Y, 3 * Math.cos(a * 0.8)) };
+}
+function stepTour(now) {
+  const t = (now - tour.t0) / 1000, a = tour.a0 + t * 2 * Math.PI / TOUR_LAP, p = tourPose(a), b = ease(Math.min(1, t / 2.2));
+  camera.position.lerpVectors(tour.fromP, p.pos, b); controls.target.lerpVectors(tour.fromT, p.tgt, b);
+}
+function scheduleNext() { clearTimeout(showTimer); showTimer = setTimeout(() => goTeam((current + 1) % TEAMS.length), 3400); }
+function startShow() {
+  closePop(); showing = true; $("dockNormal").hidden = true; $("showRow").hidden = false; strip.classList.add("showing"); syncDots();
+  tween = null; activeView = null; syncViewButtons(); $("camName").textContent = "Tour";
+  if (!reduce) {   // join the orbit at the camera's current bearing so the move starts where you are
+    tour = { t0: NOW(), fromP: camera.position.clone(), fromT: controls.target.clone(),
+             a0: Math.atan2(camera.position.z / 46, camera.position.x / 66) };
+    controls.enabled = false;
+  }
+  showTimer = setTimeout(() => goTeam((current + 1) % TEAMS.length), 1800);
+  $("stopBtn").focus({ preventScroll: true });
+}
+function stopShow() {
+  if (!showing) return; showing = false; clearTimeout(showTimer); showTimer = null;
+  tour = null; controls.enabled = true; controls.autoRotate = false;
+  $("showRow").hidden = true; $("dockNormal").hidden = false; strip.classList.remove("showing");
+}
+canvas.addEventListener("pointerdown", () => { if (showing) stopShow(); });
+$("play").addEventListener("click", startShow);
+$("stopBtn").addEventListener("click", () => { stopShow(); $("play").focus(); });
+controls.addEventListener("start", () => { tween = null; activeView = null; syncViewButtons(); });
+
+// ---------- sketch mode (?rec=1&seesaw=...) ----------
+// For the Cup seesaw post. Each matchup: the home team's court arrives in colour inside the arena, then pencil strokes
+// paint it into a sketch (ink lines + a faint wash of the court colours) while the arena fades out to the graph paper.
+// The camera holds still, so the hand-drawn seesaw (drawn in Remotion) can sit on centre court; window.__rec.proj
+// gives the screen position of centre court. Query: seesaw=sas:11.1:1,dal:0.9:14|... (away first), cover, beat, tail.
+function sketchTexture(img) {
+  const W = 2048, H = Math.round(W * FH / FW), cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const g = cv.getContext("2d"); g.drawImage(img, 0, 0, W, H);
+  const src = g.getImageData(0, 0, W, H), d = src.data, out = g.createImageData(W, H), o = out.data;
+  const lum = new Float32Array(W * H), R = new Float32Array(W * H), G = new Float32Array(W * H), B = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) { R[i] = d[i * 4] / 255; G[i] = d[i * 4 + 1] / 255; B[i] = d[i * 4 + 2] / 255; lum[i] = 0.3 * R[i] + 0.59 * G[i] + 0.11 * B[i]; }
+  const paper = [242, 238, 226], ink = [40, 32, 28];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    let mag = 0;
+    if (x > 0 && y > 0 && x < W - 1 && y < H - 1) {
+      for (const C of [R, G, B]) {   // colour Sobel, so boundaries between similar greys still draw
+        const gx = C[i - W + 1] + 2 * C[i + 1] + C[i + W + 1] - C[i - W - 1] - 2 * C[i - 1] - C[i + W - 1];
+        const gy = C[i + W - 1] + 2 * C[i + W] + C[i + W + 1] - C[i - W - 1] - 2 * C[i - W] - C[i - W + 1];
+        mag = Math.max(mag, Math.hypot(gx, gy));
+      }
+    }
+    let e = Math.min(1, Math.max(0, (mag - 0.16) / 0.34));
+    // pencil grain: break the lines up a little
+    e *= 0.75 + 0.25 * Math.sin(x * 12.9898 + y * 78.233) * Math.sin(x * 0.37 + y * 0.11);
+    // hatching in the darker areas, 45 degrees
+    const dark = Math.max(0, 0.55 - lum[i]);
+    const hatch = ((x + y) % 9 < 1.8 ? 1 : 0) * Math.min(1, dark * 2.2) * 0.55;
+    const a = Math.min(1, e + hatch);
+    for (let c = 0; c < 3; c++) {
+      const wash = paper[c] + (d[i * 4 + c] - paper[c]) * 0.3;   // faint watercolour of the real court
+      o[i * 4 + c] = wash + (ink[c] - wash) * a;
+    }
+    o[i * 4 + 3] = 255;
+  }
+  g.putImageData(out, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t;
+}
+function startSeesaw() {
+  document.body.classList.add("rec");
+  if (MIX) { scene.background = null; scene.fog = null; renderer.setClearColor(0x000000, 0); document.body.style.background = "transparent"; }
+  const cover = +(QS.get("cover") || 2), beat = +(QS.get("beat") || 6.4), tail = +(QS.get("tail") || 5);
+  const games = QS.get("seesaw").split("|").map(g => g.split(",").map(x => { const [id, net, rank] = x.split(":");
+    return { id, net: +net, rank: +rank, ti: TEAMS.findIndex(t => t.id === id) }; }));
+  const S = { colorEnd: +(QS.get("colorEnd") || 0.6), brush: +(QS.get("brush") || 1.0), out: +(QS.get("out") || 0.9) };   // per matchup, seconds from its start
+  const starts = games.map((_, k) => cover + k * beat);
+  const duration = cover + games.length * beat + tail;
+  // sketch copies of the home courts
+  const sk = {};
+  for (const g of games) { const id = TEAMS[g[1].ti].id; sk[id] = sketchTexture(texs[id].image); }
+  // arena pieces that fade out when the court turns into a sketch
+  const fadeMats = [...window.__stands, ledMat, dark, ground.material, steel, pad, white, glass, rim, net];
+  const base = new Map(fadeMats.map(m => [m, m.opacity]));
+  fadeMats.forEach(m => { m.transparent = true; });
+  function arena(a) {
+    fadeMats.forEach(m => { m.opacity = base.get(m) * a; m.visible = a > 0.01; });
+    floorMat.envMapIntensity = 0.9 * a + 0.1; floorMat.roughness = 0.32 + 0.5 * (1 - a);
+    ambient.intensity = 0.78 + 0.35 * (1 - a);
+  }
+  // fixed camera, straight down the broadcast side; a slow push-in during the opening only
+  camera.fov = 46; camera.updateProjectionMatrix(); controls.enabled = false;
+  const P1 = new THREE.Vector3(0, 40 * ZOOM, 96 * ZOOM), T1 = new THREE.Vector3(0, AIM_Y, 0);
+  function placeCam(t) { const k = 1 + 0.07 * (1 - smooth(t / (cover + S.colorEnd + S.brush)));
+    camera.position.copy(P1).sub(T1).multiplyScalar(k).add(T1); controls.target.copy(T1); controls.update(); }
+  placeCam(1e9); camera.updateMatrixWorld();
+  const toPx = v => { const p = new THREE.Vector3(...v).project(camera); return [(p.x + 1) / 2 * innerWidth, (1 - p.y) / 2 * innerHeight]; };
+  const proj = { center: toPx([0, 0, 0]), left18: toPx([-18, 0, 0]), right18: toPx([18, 0, 0]), up8: toPx([0, 8.5, 0]) };
+  const home = k => TEAMS[games[k][1].ti];
+  function court(t) {
+    let k = 0; for (let i = 0; i < games.length; i++) if (t >= starts[i]) k = i;
+    const rel = t - (k === 0 ? 0 : starts[k]) - (k === 0 ? cover : 0);
+    const h = home(k);
+    comp.uniforms.sec.value.set(1, 1, 1, 1);
+    const next = k + 1 < games.length ? starts[k + 1] : Infinity, wipeIn = next - S.out;
+    if (t >= wipeIn) {          // sketch of this court -> colour of the next, in bands of the next team's colours
+      const p = ease(clamp01((t - wipeIn) / S.out)), n = home(k + 1);
+      comp.uniforms.A.value = sk[h.id]; comp.uniforms.B.value = texs[n.id]; comp.uniforms.mode.value = (k % 2) ? 1 : 0;
+      comp.uniforms.c1.value.setStyle(n.bands[0]); comp.uniforms.c2.value.setStyle(n.bands[1]); comp.uniforms.p.value = p;
+      ledMat.color.set(n.led); arena(p);
+    } else if (rel < S.colorEnd) {
+      comp.uniforms.A.value = texs[h.id]; comp.uniforms.B.value = texs[h.id]; comp.uniforms.p.value = 0; comp.uniforms.mode.value = 0;
+      ledMat.color.set(h.led); arena(1);
+    } else {                    // colour -> sketch with brush strokes; the arena fades alongside
+      const p = clamp01((rel - S.colorEnd) / S.brush);
+      comp.uniforms.A.value = texs[h.id]; comp.uniforms.B.value = sk[h.id]; comp.uniforms.mode.value = 2; comp.uniforms.p.value = p;
+      ledMat.color.set(h.led); arena(1 - smooth(p * 1.15));
+    }
+    composite();
+  }
+  window.__rec = {
+    duration, cover, beat, lead: S.out, tail, proj, sketch: S, order: games.map((_, k) => home(k).id), wipes: [],
+    games: games.map((g, k) => ({ away: g[0].id, home: g[1].id, awayNet: g[0].net, homeNet: g[1].net, awayRank: g[0].rank, homeRank: g[1].rank, t0: starts[k] })),
+    step(t) { VT = t * 1000; court(t); placeCam(t); updateCut(); renderer.render(scene, camera); },
+  };
+}
+
+// ---------- record mode ----------
+// Timeline (seconds): court 0 is on the floor from t=0; the wipe to court i starts at cover + i*beat - lead.
+// The camera runs the arena-tour orbit from t=0 the whole way through.
+function afStyle() {
+  // drop the arena, keep the floor + hoops, make the floor a matte board with a soft shadow under it
+  scene.background = null; scene.fog = null; renderer.setClearColor(0x000000, 0);
+  document.body.style.background = "transparent";
+  const arenaMats = new Set([...window.__stands, ledMat, dark, ground.material]);
+  scene.traverse(o => { if (o.isMesh && arenaMats.has(o.material)) o.visible = false; });
+  floorMat.roughness = 0.6; floorMat.envMapIntensity = 0.25; tileFront.envMapIntensity = tileBack.envMapIntensity = 0.25;
+  ambient.intensity = 1.0; key.intensity = 0.45;
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(FW, 1.2, FH), new THREE.MeshStandardMaterial({ color: 0xd8c9ab, roughness: 0.9 }));
+  slab.position.y = -0.62; scene.add(slab);
+  const cv = document.createElement("canvas"); cv.width = cv.height = 256;
+  const g = cv.getContext("2d"), grd = g.createRadialGradient(128, 128, 30, 128, 128, 128);
+  grd.addColorStop(0, "rgba(40,30,20,0.42)"); grd.addColorStop(1, "rgba(40,30,20,0)"); g.fillStyle = grd; g.fillRect(0, 0, 256, 256);
+  const sh = new THREE.Mesh(new THREE.PlaneGeometry(FW * 1.3, FH * 1.6), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false }));
+  sh.rotation.x = -Math.PI / 2; sh.position.y = -1.3; scene.add(sh);
+}
+function startRecording() {
+  document.body.classList.add("rec");
+  if (AF) afStyle();
+  if (MIX) { scene.background = null; scene.fog = null; renderer.setClearColor(0x000000, 0); document.body.style.background = "transparent"; }
+  const cover = +(QS.get("cover") || 2), beat = +(QS.get("beat") || 3.6), lead = +(QS.get("lead") || 0.2), tail = +(QS.get("tail") || 4.5);
+  const order = (QS.get("order") || TEAMS.map(t => t.id).join(",")).split(",").map(id => TEAMS.findIndex(t => t.id === id));
+  if (order.some(i => i < 0)) throw new Error("unknown team in order");
+  current = order[0]; setStatic(current); ledMat.color.set(TEAMS[current].led);
+  const a0 = Math.PI / 2 + 0.35;
+  const p0 = tourPose(a0);
+  tour = { t0: 0, fromP: p0.pos, fromT: p0.tgt, a0 };
+  controls.enabled = false;
+  const wipes = order.slice(1).map((ti, k) => ({ team: TEAMS[ti].id, at: cover + (k + 1) * beat - lead, type: CYCLE[k % CYCLE.length] }));
+  let next = 0;
+  const duration = cover + order.length * beat + tail;
+  window.__rec = {
+    duration, cover, beat, lead, tail, order: order.map(i => TEAMS[i].id), wipes,
+    step(t) {
+      VT = t * 1000;
+      while (next < wipes.length && t >= wipes[next].at) {
+        wipeMode = wipes[next].type; goTeam(TEAMS.findIndex(x => x.id === wipes[next].team));
+        wipe.t0 = wipes[next].at * 1000; next++;
+      }
+      render(VT);
+    },
+  };
+}
+
+// ---------- loop ----------
+function resize() {
+  const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize); resize();
+const ease = x => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+function render(now) {
+  if (tween) {
+    const k = Math.min(1, (now - tween.start) / tween.dur), e = ease(k);
+    camera.position.lerpVectors(tween.p0, tween.p1, e); controls.target.lerpVectors(tween.t0c, tween.t1, e);
+    if (k >= 1) tween = null;
+  }
+  if (wipe) {
+    const k = Math.min(1, (now - wipe.t0) / wipe.dur), e = ease(k);
+    if (wipe.type === "lights") stepLights(wipe, k);
+    else {
+      if (wipe.type === "tiles") stepTiles(k);
+      else { comp.uniforms.p.value = wipe.type === "brush" ? k : e; composite(); }
+      ledMat.color.lerpColors(wipe.led0, wipe.led1, clamp01((k - 0.25) / 0.5));
+    }
+    if (k >= 1) finishWipe();
+  }
+  if (tour) stepTour(now);
+  controls.update();
+  updateCut();
+  renderer.render(scene, camera);
+}
+function frame() { render(NOW()); requestAnimationFrame(frame); }
+
+Promise.all(TEAMS.map(t => new Promise((res, rej) => loader.load(t.tex, tx => {
+  tx.anisotropy = renderer.capabilities.getMaxAnisotropy(); texs[t.id] = tx;
+  const s2 = tx.clone(); s2.encoding = THREE.sRGBEncoding; s2.needsUpdate = true; texsS[t.id] = s2;
+  res(); }, undefined, rej))))
+  .then(() => document.fonts ? document.fonts.ready : null)
+  .then(() => {
+    setStatic(0); syncTeamButtons(); goView("broadcast", true);
+    document.getElementById("loading").hidden = true;
+    if (REC && QS.get("seesaw")) startSeesaw(); else if (REC) startRecording(); else requestAnimationFrame(frame);
+  })
+  .catch(err => { console.error(err); document.getElementById("loading").hidden = false;
+    document.getElementById("loading").textContent = "Couldn't load the court textures. Reload to try again."; });
+})();
+</script>
+</body>
+</html>
